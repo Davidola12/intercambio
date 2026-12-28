@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ruleta de Intercambio Familiar</title>
+  <title>Ruleta de Intercambio de Fin de Año</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -92,9 +92,7 @@
       font-weight: 600;
     }
     .btn-ok { background: var(--ok); color: #052e16; }
-    .btn-retry { background: rgba(245, 158, 11, 0.2); color: #fde68a; border: 1px solid rgba(245,158,11,0.5); }
     .btn-mini { width: auto; padding: 6px 10px; font-size: 0.82rem; border-radius: 8px; }
-    .choice-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
     .result-box {
       margin-top: 14px;
       padding: 16px;
@@ -102,6 +100,16 @@
       background: rgba(16, 185, 129, 0.14);
       border: 1px solid rgba(16, 185, 129, 0.45);
       display: none;
+    }
+    .screenshot-warn {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(234, 179, 8, 0.16);
+      border: 1px solid rgba(234, 179, 8, 0.45);
+      color: #fef08a;
+      font-size: 0.88rem;
+      line-height: 1.35;
     }
     .status { font-size: 0.92rem; color: var(--muted); margin-top: 10px; }
     .error { color: #fca5a5; }
@@ -130,20 +138,16 @@
 
       <div>
         <label for="nameInput">Escribe tu nombre</label>
-        <input id="nameInput" type="text" placeholder="Ej. Tío Carlos o Melody" autocomplete="off" />
-        <div class="hint">No importa si no coincide exacto con la lista; el administrador lo revisa.</div>
+        <input id="nameInput" type="text" placeholder="Ej. Melody o Abuelita juana" autocomplete="off" />
+        <div class="hint">Solo tienes un tiro. Al terminar se manda automáticamente a revisión.</div>
 
         <button id="spinBtn" disabled>Girar ruleta</button>
         <div class="status" id="statusText">Cargando...</div>
 
         <div class="result-box" id="resultBox">
-          <div style="font-size:0.9rem;color:#6ee7b7;">Resultado del giro:</div>
-          <div id="resultName" style="font-size:1.65rem;font-weight:800;margin-top:4px;"></div>
-          <div id="resultHint" style="font-size:0.86rem;color:var(--muted);margin-top:6px;"></div>
-
-          <div class="choice-row" id="confirmButtons">
-            <button class="btn-ok" id="confirmSaveBtn">✅ Enviar a revisión</button>
-            <button class="btn-retry" id="retryOnceBtn">🔄 1 tiro más</button>
+          <div id="resultTitle" style="font-size:1.3rem;font-weight:800;color:#6ee7b7;"></div>
+          <div class="screenshot-warn">
+            📸 <strong>¡Toma captura de pantalla ahorita!</strong> Ya se envió automáticamente a revisión; yo lo apruebo o te escribo si hay que repetirlo o si salió repetido.
           </div>
         </div>
       </div>
@@ -211,20 +215,15 @@
     const spinBtn = document.getElementById("spinBtn");
     const statusText = document.getElementById("statusText");
     const resultBox = document.getElementById("resultBox");
-    const resultName = document.getElementById("resultName");
-    const resultHint = document.getElementById("resultHint");
-    const confirmButtons = document.getElementById("confirmButtons");
-    const confirmSaveBtn = document.getElementById("confirmSaveBtn");
-    const retryOnceBtn = document.getElementById("retryOnceBtn");
+    const resultTitle = document.getElementById("resultTitle");
     const canvas = document.getElementById("wheel");
     const ctx = canvas.getContext("2d");
 
     let baseList = [];
-    let drawsDocs = []; // { id, giver, receiver, status }
+    let drawsDocs = [];
     let currentAngle = 0;
     let isSpinning = false;
     let adminUnlocked = false;
-    let pendingDraw = null;
 
     function normalize(str) {
       return (str || "")
@@ -320,11 +319,11 @@
       } else if (existing) {
         spinBtn.disabled = true;
         statusText.className = "status error";
-        statusText.textContent = `${existing.giver} ya tiene un registro (${existing.status === "approved" ? "aprobado" : "pendiente de revisión"}).`;
+        statusText.textContent = `${existing.giver} ya realizó su tiro (${existing.status === "approved" ? "aprobado" : "pendiente de revisión"}).`;
         drawWheel(getAvailableReceivers(giver));
       } else {
         const receivers = getAvailableReceivers(giver);
-        spinBtn.disabled = isSpinning || receivers.length === 0 || Boolean(pendingDraw);
+        spinBtn.disabled = isSpinning || receivers.length === 0;
         statusText.className = "status";
         statusText.textContent = receivers.length
           ? `Listo para ${giver} (${receivers.length} opciones disponibles).`
@@ -360,7 +359,10 @@
       requestAnimationFrame(frame);
     }
 
-    function spinFor(giver, retriesUsed = 0) {
+    spinBtn.addEventListener("click", async () => {
+      const giver = nameInput.value.trim();
+      if (!giver || isSpinning) return;
+
       const receivers = getAvailableReceivers(giver);
       if (!receivers.length) {
         statusText.className = "status error";
@@ -377,70 +379,38 @@
       const chosenReceiver = receivers[Math.floor(Math.random() * receivers.length)];
       const chosenIdx = Math.max(0, receivers.indexOf(chosenReceiver));
 
-      animateSpin(receivers, chosenIdx, () => {
-        pendingDraw = { giver, receiver: chosenReceiver, retriesUsed };
-        resultName.textContent = chosenReceiver;
-        resultHint.textContent = retriesUsed === 0
-          ? "Envía a revisión para guardar. Si necesitas, tienes 1 tiro más."
-          : "Último tiro disponible: envía a revisión para guardar.";
-        retryOnceBtn.disabled = retriesUsed >= 1;
-        confirmSaveBtn.disabled = false;
-        confirmButtons.style.display = "grid";
-        resultBox.style.display = "block";
-        statusText.textContent = "Confirma para enviar a tu revisión.";
-        isSpinning = false;
-      });
-    }
-
-    spinBtn.addEventListener("click", () => {
-      const giver = nameInput.value.trim();
-      if (!giver || isSpinning) return;
-      spinFor(giver, 0);
-    });
-
-    retryOnceBtn.addEventListener("click", () => {
-      if (!pendingDraw || pendingDraw.retriesUsed >= 1 || isSpinning) return;
-      const { giver, retriesUsed } = pendingDraw;
-      pendingDraw = null;
-      spinFor(giver, retriesUsed + 1);
-    });
-
-    confirmSaveBtn.addEventListener("click", async () => {
-      if (!pendingDraw || isSpinning) return;
-      confirmSaveBtn.disabled = true;
-      retryOnceBtn.disabled = true;
-      statusText.textContent = "Enviando a revisión...";
-
-      const { giver, receiver } = pendingDraw;
-      const giverRef = doc(db, "draws", slug(giver));
-
-      try {
-        await runTransaction(db, async (tx) => {
-          const snap = await tx.get(giverRef);
-          if (snap.exists()) throw new Error("EXISTS");
-          tx.set(giverRef, {
-            giver,
-            receiver,
-            status: "pending",
-            createdAt: serverTimestamp()
+      animateSpin(receivers, chosenIdx, async () => {
+        const giverRef = doc(db, "draws", slug(giver));
+        try {
+          await runTransaction(db, async (tx) => {
+            const snap = await tx.get(giverRef);
+            if (snap.exists()) throw new Error("EXISTS");
+            tx.set(giverRef, {
+              giver,
+              receiver: chosenReceiver,
+              status: "pending",
+              createdAt: serverTimestamp()
+            });
           });
-        });
 
-        pendingDraw = null;
-        confirmButtons.style.display = "none";
-        resultHint.textContent = "Enviado a revisión. Toma captura por si acaso.";
-        statusText.className = "status";
-        statusText.textContent = `Registro pendiente para ${giver}.`;
-      } catch (err) {
-        pendingDraw = null;
-        statusText.className = "status error";
-        statusText.textContent = "Ese nombre ya tenía un registro.";
-        refreshUI();
-      }
+          resultTitle.textContent = `Te tocó ${chosenReceiver} para intercambio de fin de año`;
+          resultBox.style.display = "block";
+          statusText.className = "status";
+          statusText.textContent = "Enviado automáticamente a revisión.";
+        } catch (err) {
+          statusText.className = "status error";
+          statusText.textContent = err.message === "EXISTS"
+            ? "Ese nombre ya tenía un registro."
+            : "No se pudo guardar en revisión. Avisa al administrador.";
+        } finally {
+          isSpinning = false;
+          refreshUI();
+        }
+      });
     });
 
     nameInput.addEventListener("input", () => {
-      if (!isSpinning && !pendingDraw) refreshUI();
+      if (!isSpinning) refreshUI();
     });
 
     // Panel Admin
@@ -525,18 +495,17 @@
       if (!confirm("¿Borrar todos los registros?")) return;
       const snap = await getDocs(drawsCol);
       await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
-      pendingDraw = null;
       resultBox.style.display = "none";
     });
 
     onSnapshot(configDocRef, (snap) => {
       baseList = snap.exists() && Array.isArray(snap.data().list) ? snap.data().list : [];
-      if (!isSpinning && !pendingDraw) refreshUI();
+      if (!isSpinning) refreshUI();
     });
 
     onSnapshot(drawsCol, (snapshot) => {
       drawsDocs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-      if (!isSpinning && !pendingDraw) refreshUI();
+      if (!isSpinning) refreshUI();
     });
   </script>
 </body>
