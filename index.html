@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ruleta de Intercambio Familiar</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #f59e0b;
+      --ok: #10b981;
+      --warn: #eab308;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top, #1e293b, var(--bg));
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+    }
+    .container { width: 100%; max-width: 860px; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    h1 { font-size: 1.45rem; margin: 0; }
+    .card {
+      background: var(--card);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.35);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 22px;
+      align-items: center;
+    }
+    @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+    .wheel-wrap {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    .pointer {
+      position: absolute;
+      top: -8px;
+      width: 0; height: 0;
+      border-left: 14px solid transparent;
+      border-right: 14px solid transparent;
+      border-top: 28px solid var(--accent);
+      z-index: 2;
+      filter: drop-shadow(0 3px 6px rgba(0,0,0,0.5));
+    }
+    canvas { max-width: 100%; height: auto; border-radius: 50%; }
+    label { display: block; font-size: 0.95rem; color: var(--muted); margin-bottom: 6px; }
+    input, button {
+      width: 100%;
+      padding: 13px 14px;
+      border-radius: 12px;
+      border: 1px solid rgba(255,255,255,0.14);
+      font-size: 1.02rem;
+    }
+    input { background: #0f172a; color: var(--text); margin-bottom: 12px; }
+    button {
+      background: var(--accent);
+      color: #0f172a;
+      font-weight: 800;
+      cursor: pointer;
+      border: none;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary {
+      background: rgba(255,255,255,0.1);
+      color: var(--text);
+      width: auto;
+      padding: 9px 14px;
+      font-size: 0.88rem;
+      font-weight: 600;
+    }
+    .btn-ok { background: var(--ok); color: #052e16; }
+    .btn-retry { background: rgba(245, 158, 11, 0.2); color: #fde68a; border: 1px solid rgba(245,158,11,0.5); }
+    .btn-mini { width: auto; padding: 6px 10px; font-size: 0.82rem; border-radius: 8px; }
+    .choice-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+    .result-box {
+      margin-top: 14px;
+      padding: 16px;
+      border-radius: 12px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      display: none;
+    }
+    .status { font-size: 0.92rem; color: var(--muted); margin-top: 10px; }
+    .error { color: #fca5a5; }
+    .admin-panel { margin-top: 18px; display: none; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
+    .badge-pending { background: rgba(234, 179, 8, 0.22); color: #fde047; }
+    .badge-approved { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; }
+    .admin-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+    .hint { font-size: 0.82rem; color: var(--muted); margin-top: -6px; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🎁 Ruleta de Intercambio</h1>
+      <button class="secondary" id="toggleAdminBtn">Panel Admin</button>
+    </header>
+
+    <div class="card grid">
+      <div class="wheel-wrap">
+        <div class="pointer"></div>
+        <canvas id="wheel" width="340" height="340"></canvas>
+      </div>
+
+      <div>
+        <label for="nameInput">Escribe tu nombre</label>
+        <input id="nameInput" type="text" placeholder="Ej. Tío Carlos o Melody" autocomplete="off" />
+        <div class="hint">No importa si no coincide exacto con la lista; el administrador lo revisa.</div>
+
+        <button id="spinBtn" disabled>Girar ruleta</button>
+        <div class="status" id="statusText">Cargando...</div>
+
+        <div class="result-box" id="resultBox">
+          <div style="font-size:0.9rem;color:#6ee7b7;">Resultado del giro:</div>
+          <div id="resultName" style="font-size:1.65rem;font-weight:800;margin-top:4px;"></div>
+          <div id="resultHint" style="font-size:0.86rem;color:var(--muted);margin-top:6px;"></div>
+
+          <div class="choice-row" id="confirmButtons">
+            <button class="btn-ok" id="confirmSaveBtn">✅ Enviar a revisión</button>
+            <button class="btn-retry" id="retryOnceBtn">🔄 1 tiro más</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card admin-panel" id="adminPanel">
+      <div id="adminAuth">
+        <label for="adminPassInput">Contraseña de administrador</label>
+        <input type="password" id="adminPassInput" placeholder="Ingresa tu contraseña" />
+        <button class="secondary" id="adminLoginBtn">Entrar</button>
+      </div>
+
+      <div id="adminContent" style="display:none;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <strong>
+            Registros: <span id="approvedCount">0</span> aprobados ·
+            <span id="pendingCount">0</span> pendientes
+          </strong>
+          <div class="admin-actions">
+            <button class="secondary" id="exportCsvBtn">Descargar CSV</button>
+            <button class="secondary" id="resetAllBtn" style="background:rgba(239,68,68,0.25);color:#fecaca;">Reiniciar todo</button>
+          </div>
+        </div>
+
+        <div style="margin-top:12px;">
+          <label for="txtUpload">Subir lista base en .txt (opcional, referencia)</label>
+          <input type="file" id="txtUpload" accept=".txt,text/plain" />
+        </div>
+
+        <table>
+          <thead>
+            <tr><th>#</th><th>Quien gira</th><th>Le toca</th><th>Estado</th><th>Acciones</th></tr>
+          </thead>
+          <tbody id="adminTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import {
+      getFirestore, doc, collection, onSnapshot, runTransaction,
+      getDocs, deleteDoc, setDoc, updateDoc, serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const ADMIN_PASS = "admin1234";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyAccRyhqD6ozhGYyK2WMsJtjd2odiQDD5I",
+      authDomain: "ruleta-de-intercambio-538ac.firebaseapp.com",
+      projectId: "ruleta-de-intercambio-538ac",
+      storageBucket: "ruleta-de-intercambio-538ac.firebasestorage.app",
+      messagingSenderId: "909199581057",
+      appId: "1:909199581057:web:3e0c2292033ebac895280",
+      measurementId: "G-YHHF102ZP4"
+    }; //[cite: 2]
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const drawsCol = collection(db, "draws");
+    const configDocRef = doc(db, "config", "participants");
+
+    const nameInput = document.getElementById("nameInput");
+    const spinBtn = document.getElementById("spinBtn");
+    const statusText = document.getElementById("statusText");
+    const resultBox = document.getElementById("resultBox");
+    const resultName = document.getElementById("resultName");
+    const resultHint = document.getElementById("resultHint");
+    const confirmButtons = document.getElementById("confirmButtons");
+    const confirmSaveBtn = document.getElementById("confirmSaveBtn");
+    const retryOnceBtn = document.getElementById("retryOnceBtn");
+    const canvas = document.getElementById("wheel");
+    const ctx = canvas.getContext("2d");
+
+    let baseList = [];
+    let drawsDocs = []; // { id, giver, receiver, status }
+    let currentAngle = 0;
+    let isSpinning = false;
+    let adminUnlocked = false;
+    let pendingDraw = null;
+
+    function normalize(str) {
+      return (str || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+    }
+
+    function slug(name) {
+      return encodeURIComponent(normalize(name));
+    }
+
+    function parseNamesFromTxt(rawText) {
+      return rawText
+        .split(/\r?\n/)
+        .map((line) => line.replace(/^\s*\d+\s*[\).\-\:]\s*/, "").trim())
+        .filter(Boolean);
+    }
+
+    function getAllKnownNames() {
+      const map = new Map();
+      baseList.forEach((n) => map.set(normalize(n), n));
+      drawsDocs.forEach((d) => {
+        if (d.giver && !map.has(normalize(d.giver))) map.set(normalize(d.giver), d.giver);
+        if (d.receiver && !map.has(normalize(d.receiver))) map.set(normalize(d.receiver), d.receiver);
+      });
+      return Array.from(map.values());
+    }
+
+    function getAvailableReceivers(giver) {
+      const taken = new Set(drawsDocs.map((d) => normalize(d.receiver)));
+      const pool = getAllKnownNames();
+      return pool.filter((p) => normalize(p) !== normalize(giver) && !taken.has(normalize(p)));
+    }
+
+    function drawWheel(items, highlightIndex = -1) {
+      const cx = canvas.width / 2;
+      const cy = canvas.height / 2;
+      const r = cx - 6;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (!items.length) {
+        ctx.fillStyle = "#334155";
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "600 15px system-ui";
+        ctx.textAlign = "center";
+        ctx.fillText("Sin nombres libres", cx, cy);
+        return;
+      }
+
+      const slice = (Math.PI * 2) / items.length;
+      const palette = ["#0284c7", "#0d9488", "#d97706", "#7c3aed", "#db2777", "#4f46e5"];
+
+      items.forEach((label, i) => {
+        const start = currentAngle + i * slice;
+        const end = start + slice;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, r, start, end);
+        ctx.closePath();
+        ctx.fillStyle = i === highlightIndex ? "#10b981" : palette[i % palette.length];
+        ctx.fill();
+        ctx.strokeStyle = "rgba(15,23,42,0.45)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(start + slice / 2);
+        ctx.textAlign = "right";
+        ctx.fillStyle = "#fff";
+        ctx.font = items.length > 24 ? "600 10px system-ui" : "600 13px system-ui";
+        ctx.fillText(label.slice(0, 16), r - 12, 4);
+        ctx.restore();
+      });
+    }
+
+    function refreshUI() {
+      const giver = nameInput.value.trim();
+      const normGiver = normalize(giver);
+      const existing = drawsDocs.find((d) => normalize(d.giver) === normGiver);
+
+      if (!giver) {
+        spinBtn.disabled = true;
+        statusText.className = "status";
+        statusText.textContent = "Escribe tu nombre para habilitar la ruleta.";
+        drawWheel(getAllKnownNames());
+      } else if (existing) {
+        spinBtn.disabled = true;
+        statusText.className = "status error";
+        statusText.textContent = `${existing.giver} ya tiene un registro (${existing.status === "approved" ? "aprobado" : "pendiente de revisión"}).`;
+        drawWheel(getAvailableReceivers(giver));
+      } else {
+        const receivers = getAvailableReceivers(giver);
+        spinBtn.disabled = isSpinning || receivers.length === 0 || Boolean(pendingDraw);
+        statusText.className = "status";
+        statusText.textContent = receivers.length
+          ? `Listo para ${giver} (${receivers.length} opciones disponibles).`
+          : "No quedan opciones libres.";
+        drawWheel(receivers);
+      }
+
+      if (adminUnlocked) renderAdminTable();
+    }
+
+    function animateSpin(items, chosenIndex, onDone) {
+      const slice = (Math.PI * 2) / items.length;
+      const pointerAngle = -Math.PI / 2;
+      const targetCenter = chosenIndex * slice + slice / 2;
+      const desiredMod = (pointerAngle - targetCenter) % (Math.PI * 2);
+      const currentMod = currentAngle % (Math.PI * 2);
+      let delta = desiredMod - currentMod;
+      if (delta < 0) delta += Math.PI * 2;
+      const totalDelta = delta + Math.PI * 2 * 6;
+
+      const startAngle = currentAngle;
+      const duration = 3100;
+      const startTime = performance.now();
+
+      function frame(now) {
+        const t = Math.min(1, (now - startTime) / duration);
+        const ease = 1 - Math.pow(1 - t, 3);
+        currentAngle = startAngle + totalDelta * ease;
+        drawWheel(items, t === 1 ? chosenIndex : -1);
+        if (t < 1) requestAnimationFrame(frame);
+        else onDone();
+      }
+      requestAnimationFrame(frame);
+    }
+
+    function spinFor(giver, retriesUsed = 0) {
+      const receivers = getAvailableReceivers(giver);
+      if (!receivers.length) {
+        statusText.className = "status error";
+        statusText.textContent = "No hay nombres disponibles.";
+        return;
+      }
+
+      isSpinning = true;
+      spinBtn.disabled = true;
+      resultBox.style.display = "none";
+      statusText.className = "status";
+      statusText.textContent = "Girando ruleta...";
+
+      const chosenReceiver = receivers[Math.floor(Math.random() * receivers.length)];
+      const chosenIdx = Math.max(0, receivers.indexOf(chosenReceiver));
+
+      animateSpin(receivers, chosenIdx, () => {
+        pendingDraw = { giver, receiver: chosenReceiver, retriesUsed };
+        resultName.textContent = chosenReceiver;
+        resultHint.textContent = retriesUsed === 0
+          ? "Envía a revisión para guardar. Si necesitas, tienes 1 tiro más."
+          : "Último tiro disponible: envía a revisión para guardar.";
+        retryOnceBtn.disabled = retriesUsed >= 1;
+        confirmSaveBtn.disabled = false;
+        confirmButtons.style.display = "grid";
+        resultBox.style.display = "block";
+        statusText.textContent = "Confirma para enviar a tu revisión.";
+        isSpinning = false;
+      });
+    }
+
+    spinBtn.addEventListener("click", () => {
+      const giver = nameInput.value.trim();
+      if (!giver || isSpinning) return;
+      spinFor(giver, 0);
+    });
+
+    retryOnceBtn.addEventListener("click", () => {
+      if (!pendingDraw || pendingDraw.retriesUsed >= 1 || isSpinning) return;
+      const { giver, retriesUsed } = pendingDraw;
+      pendingDraw = null;
+      spinFor(giver, retriesUsed + 1);
+    });
+
+    confirmSaveBtn.addEventListener("click", async () => {
+      if (!pendingDraw || isSpinning) return;
+      confirmSaveBtn.disabled = true;
+      retryOnceBtn.disabled = true;
+      statusText.textContent = "Enviando a revisión...";
+
+      const { giver, receiver } = pendingDraw;
+      const giverRef = doc(db, "draws", slug(giver));
+
+      try {
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(giverRef);
+          if (snap.exists()) throw new Error("EXISTS");
+          tx.set(giverRef, {
+            giver,
+            receiver,
+            status: "pending",
+            createdAt: serverTimestamp()
+          });
+        });
+
+        pendingDraw = null;
+        confirmButtons.style.display = "none";
+        resultHint.textContent = "Enviado a revisión. Toma captura por si acaso.";
+        statusText.className = "status";
+        statusText.textContent = `Registro pendiente para ${giver}.`;
+      } catch (err) {
+        pendingDraw = null;
+        statusText.className = "status error";
+        statusText.textContent = "Ese nombre ya tenía un registro.";
+        refreshUI();
+      }
+    });
+
+    nameInput.addEventListener("input", () => {
+      if (!isSpinning && !pendingDraw) refreshUI();
+    });
+
+    // Panel Admin
+    const adminPanel = document.getElementById("adminPanel");
+    const toggleAdminBtn = document.getElementById("toggleAdminBtn");
+    const adminLoginBtn = document.getElementById("adminLoginBtn");
+    const adminPassInput = document.getElementById("adminPassInput");
+    const adminAuth = document.getElementById("adminAuth");
+    const adminContent = document.getElementById("adminContent");
+    const adminTableBody = document.getElementById("adminTableBody");
+    const approvedCount = document.getElementById("approvedCount");
+    const pendingCount = document.getElementById("pendingCount");
+
+    toggleAdminBtn.addEventListener("click", () => {
+      adminPanel.style.display = adminPanel.style.display === "block" ? "none" : "block";
+    });
+
+    adminLoginBtn.addEventListener("click", () => {
+      if (adminPassInput.value === ADMIN_PASS) {
+        adminUnlocked = true;
+        adminAuth.style.display = "none";
+        adminContent.style.display = "block";
+        renderAdminTable();
+      } else {
+        alert("Contraseña incorrecta.");
+      }
+    });
+
+    document.getElementById("txtUpload").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file || !adminUnlocked) return;
+      const text = await file.text();
+      const uniqueNames = Array.from(new Set(parseNamesFromTxt(text)));
+      await setDoc(configDocRef, { list: uniqueNames, updatedAt: serverTimestamp() });
+      alert(`Lista base cargada (${uniqueNames.length} nombres).`);
+    });
+
+    function renderAdminTable() {
+      const approved = drawsDocs.filter((d) => d.status === "approved").length;
+      const pending = drawsDocs.filter((d) => d.status !== "approved").length;
+      approvedCount.textContent = approved;
+      pendingCount.textContent = pending;
+
+      adminTableBody.innerHTML = drawsDocs.map((d, i) => {
+        const isApproved = d.status === "approved";
+        const badge = isApproved
+          ? '<span class="badge badge-approved">Aprobado</span>'
+          : '<span class="badge badge-pending">Pendiente</span>';
+        const approveBtn = isApproved
+          ? ""
+          : `<button class="btn-ok btn-mini" data-action="approve" data-id="${d.id}">Aprobar</button>`;
+        const rejectBtn = `<button class="btn-mini" style="background:rgba(239,68,68,0.25);color:#fecaca;" data-action="delete" data-id="${d.id}">Borrar</button>`;
+        return `<tr><td>${i + 1}</td><td>${d.giver}</td><td>${d.receiver}</td><td>${badge}</td><td style="display:flex;gap:6px;">${approveBtn}${rejectBtn}</td></tr>`;
+      }).join("");
+    }
+
+    adminTableBody.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-action]");
+      if (!btn || !adminUnlocked) return;
+      const { action, id } = btn.dataset;
+      const ref = doc(db, "draws", id);
+      if (action === "approve") await updateDoc(ref, { status: "approved" });
+      if (action === "delete" && confirm("¿Borrar este registro para que vuelva a girar?")) {
+        await deleteDoc(ref);
+      }
+    });
+
+    document.getElementById("exportCsvBtn").addEventListener("click", () => {
+      const rows = [["Quien gira", "Le toca", "Estado"]];
+      drawsDocs.forEach((d) => rows.push([d.giver, d.receiver, d.status || "pending"]));
+      const csv = rows.map((e) => e.map((v) => `"${v}"`).join(",")).join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "intercambio.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    document.getElementById("resetAllBtn").addEventListener("click", async () => {
+      if (!confirm("¿Borrar todos los registros?")) return;
+      const snap = await getDocs(drawsCol);
+      await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+      pendingDraw = null;
+      resultBox.style.display = "none";
+    });
+
+    onSnapshot(configDocRef, (snap) => {
+      baseList = snap.exists() && Array.isArray(snap.data().list) ? snap.data().list : [];
+      if (!isSpinning && !pendingDraw) refreshUI();
+    });
+
+    onSnapshot(drawsCol, (snapshot) => {
+      drawsDocs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (!isSpinning && !pendingDraw) refreshUI();
+    });
+  </script>
+</body>
+</html>
