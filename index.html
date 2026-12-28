@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ruleta de Intercambio Familiar</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top, #1e293b, var(--bg));
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+    }
+    .container { width: 100%; max-width: 780px; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    h1 { font-size: 1.4rem; margin: 0; }
+    .card {
+      background: var(--card);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.35);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      align-items: center;
+    }
+    @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+    .wheel-wrap {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    .pointer {
+      position: absolute;
+      top: -8px;
+      width: 0; height: 0;
+      border-left: 14px solid transparent;
+      border-right: 14px solid transparent;
+      border-top: 28px solid var(--accent);
+      z-index: 2;
+      filter: drop-shadow(0 3px 6px rgba(0,0,0,0.5));
+    }
+    canvas { max-width: 100%; height: auto; border-radius: 50%; }
+    label { display: block; font-size: 0.9rem; color: var(--muted); margin-bottom: 6px; }
+    select, input, button {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(255,255,255,0.14);
+      font-size: 1rem;
+    }
+    select, input { background: #0f172a; color: var(--text); margin-bottom: 12px; }
+    button {
+      background: var(--accent);
+      color: #0f172a;
+      font-weight: 700;
+      cursor: pointer;
+      border: none;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.secondary {
+      background: rgba(255,255,255,0.1);
+      color: var(--text);
+      width: auto;
+      padding: 8px 14px;
+      font-size: 0.85rem;
+    }
+    .result-box {
+      margin-top: 14px;
+      padding: 14px;
+      border-radius: 12px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      display: none;
+    }
+    .status { font-size: 0.88rem; color: var(--muted); margin-top: 10px; }
+    .error { color: #fca5a5; }
+    .admin-panel { margin-top: 18px; display: none; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.92rem; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+    .admin-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🎁 Ruleta de Intercambio</h1>
+      <button class="secondary" id="toggleAdminBtn">Panel Admin</button>
+    </header>
+
+    <div class="card grid">
+      <div class="wheel-wrap">
+        <div class="pointer"></div>
+        <canvas id="wheel" width="340" height="340"></canvas>
+      </div>
+
+      <div>
+        <label for="participantSelect">Selecciona tu nombre</label>
+        <select id="participantSelect">
+          <option value="">-- Elige tu nombre --</option>
+        </select>
+
+        <button id="spinBtn" disabled>Girar ruleta</button>
+        <div class="status" id="statusText">Cargando lista...</div>
+
+        <div class="result-box" id="resultBox">
+          <div style="font-size:0.85rem;color:#6ee7b7;">¡Te tocó regalarle a:</div>
+          <div id="resultName" style="font-size:1.6rem;font-weight:800;margin-top:4px;"></div>
+          <div style="font-size:0.82rem;color:var(--muted);margin-top:6px;">
+            Toma captura por si acaso. El registro ya quedó guardado.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card admin-panel" id="adminPanel">
+      <div id="adminAuth">
+        <label for="adminPassInput">Contraseña de administrador</label>
+        <input type="password" id="adminPassInput" placeholder="Ingresa tu contraseña" />
+        <button class="secondary" id="adminLoginBtn">Entrar</button>
+      </div>
+
+      <div id="adminContent" style="display:none;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <strong>Registro completo (<span id="countText">0</span> / <span id="totalText">0</span>)</strong>
+          <div class="admin-actions">
+            <button class="secondary" id="exportCsvBtn">Descargar CSV</button>
+            <button class="secondary" id="resetAllBtn" style="background:rgba(239,68,68,0.25);color:#fecaca;">Reiniciar sorteo</button>
+          </div>
+        </div>
+
+        <div style="margin-top:12px;">
+          <label for="txtUpload">Subir lista en .txt (acepta "1. Nombre Apellido" o uno por línea)</label>
+          <input type="file" id="txtUpload" accept=".txt,text/plain" />
+        </div>
+
+        <table>
+          <thead>
+            <tr><th>#</th><th>Quien gira</th><th>Le toca</th><th>Hora</th></tr>
+          </thead>
+          <tbody id="adminTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import {
+      getFirestore, doc, collection, onSnapshot, runTransaction,
+      getDocs, deleteDoc, setDoc, serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const ADMIN_PASS = "admin1234";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyAccRyhqD6ozhGYyK2WMsJtjd2odiQDD5I",
+      authDomain: "ruleta-de-intercambio-538ac.firebaseapp.com",
+      projectId: "ruleta-de-intercambio-538ac",
+      storageBucket: "ruleta-de-intercambio-538ac.firebasestorage.app",
+      messagingSenderId: "909199581057",
+      appId: "1:909199581057:web:3e0c2292033ebac895280",
+      measurementId: "G-YHHF102ZP4"
+    }; //[cite: 2]
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const drawsCol = collection(db, "draws");
+    const configDocRef = doc(db, "config", "participants");
+
+    const selectEl = document.getElementById("participantSelect");
+    const spinBtn = document.getElementById("spinBtn");
+    const statusText = document.getElementById("statusText");
+    const resultBox = document.getElementById("resultBox");
+    const resultName = document.getElementById("resultName");
+    const canvas = document.getElementById("wheel");
+    const ctx = canvas.getContext("2d");
+
+    let PARTICIPANTS = [];
+    let drawsMap = new Map();
+    let currentAngle = 0;
+    let isSpinning = false;
+    let adminUnlocked = false;
+
+    function slug(name) {
+      return encodeURIComponent(name.trim().toLowerCase());
+    }
+
+    function parseNamesFromTxt(rawText) {
+      return rawText
+        .split(/\r?\n/)
+        .map((line) => line.replace(/^\s*\d+\s*[\).\-\:]\s*/, "").trim())
+        .filter(Boolean);
+    }
+
+    function populateSelect() {
+      const prev = selectEl.value;
+      selectEl.innerHTML = '<option value="">-- Elige tu nombre --</option>';
+      PARTICIPANTS.forEach((name) => {
+        const opt = document.createElement("option");
+        opt.value = name;
+        const already = drawsMap.has(name);
+        opt.textContent = already ? `${name} (ya participó)` : name;
+        selectEl.appendChild(opt);
+      });
+      if (prev && PARTICIPANTS.includes(prev)) selectEl.value = prev;
+    }
+
+    function getAvailableReceivers(giver) {
+      const taken = new Set(Array.from(drawsMap.values()).map((d) => d.receiver));
+      return PARTICIPANTS.filter((p) => p !== giver && !taken.has(p));
+    }
+
+    function drawWheel(items, highlightIndex = -1) {
+      const cx = canvas.width / 2;
+      const cy = canvas.height / 2;
+      const r = cx - 6;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (!items.length) {
+        ctx.fillStyle = "#334155";
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "600 15px system-ui";
+        ctx.textAlign = "center";
+        ctx.fillText(PARTICIPANTS.length ? "Sin nombres libres" : "Sube tu .txt en Admin", cx, cy);
+        return;
+      }
+
+      const slice = (Math.PI * 2) / items.length;
+      const palette = ["#0284c7", "#0d9488", "#d97706", "#7c3aed", "#db2777", "#4f46e5"];
+
+      items.forEach((label, i) => {
+        const start = currentAngle + i * slice;
+        const end = start + slice;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, r, start, end);
+        ctx.closePath();
+        ctx.fillStyle = i === highlightIndex ? "#10b981" : palette[i % palette.length];
+        ctx.fill();
+        ctx.strokeStyle = "rgba(15,23,42,0.45)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(start + slice / 2);
+        ctx.textAlign = "right";
+        ctx.fillStyle = "#fff";
+        ctx.font = items.length > 24 ? "600 10px system-ui" : "600 13px system-ui";
+        ctx.fillText(label.slice(0, 16), r - 12, 4);
+        ctx.restore();
+      });
+    }
+
+    function refreshUI() {
+      populateSelect();
+      const giver = selectEl.value;
+      resultBox.style.display = "none";
+
+      if (!PARTICIPANTS.length) {
+        spinBtn.disabled = true;
+        statusText.className = "status";
+        statusText.textContent = "Aún no hay lista. Entra a Panel Admin y sube tu .txt.";
+        drawWheel([]);
+      } else if (!giver) {
+        spinBtn.disabled = true;
+        statusText.className = "status";
+        statusText.textContent = `Participantes registrados: ${drawsMap.size} de ${PARTICIPANTS.length}.`;
+        drawWheel(PARTICIPANTS);
+      } else if (drawsMap.has(giver)) {
+        spinBtn.disabled = true;
+        statusText.className = "status error";
+        statusText.textContent = `${giver} ya realizó su giro anteriormente.`;
+        drawWheel(getAvailableReceivers(giver));
+      } else {
+        const receivers = getAvailableReceivers(giver);
+        spinBtn.disabled = isSpinning || receivers.length === 0;
+        statusText.className = "status";
+        statusText.textContent = `Opciones disponibles para ${giver}: ${receivers.length}.`;
+        drawWheel(receivers);
+      }
+
+      if (adminUnlocked) renderAdminTable();
+    }
+
+    function animateSpin(items, chosenIndex, onDone) {
+      const slice = (Math.PI * 2) / items.length;
+      const pointerAngle = -Math.PI / 2;
+      const targetCenter = chosenIndex * slice + slice / 2;
+      const desiredMod = (pointerAngle - targetCenter) % (Math.PI * 2);
+      const currentMod = currentAngle % (Math.PI * 2);
+      let delta = desiredMod - currentMod;
+      if (delta < 0) delta += Math.PI * 2;
+      const totalDelta = delta + Math.PI * 2 * 6;
+
+      const startAngle = currentAngle;
+      const duration = 3400;
+      const startTime = performance.now();
+
+      function frame(now) {
+        const t = Math.min(1, (now - startTime) / duration);
+        const ease = 1 - Math.pow(1 - t, 3);
+        currentAngle = startAngle + totalDelta * ease;
+        drawWheel(items, t === 1 ? chosenIndex : -1);
+        if (t < 1) requestAnimationFrame(frame);
+        else onDone();
+      }
+      requestAnimationFrame(frame);
+    }
+
+    spinBtn.addEventListener("click", async () => {
+      const giver = selectEl.value;
+      if (!giver || isSpinning || !PARTICIPANTS.length) return;
+
+      isSpinning = true;
+      spinBtn.disabled = true;
+      statusText.textContent = "Guardando tu resultado...";
+
+      try {
+        const giverRef = doc(db, "draws", slug(giver));
+        let chosenReceiver = "";
+        let receiversSnapshot = [];
+
+        await runTransaction(db, async (tx) => {
+          const giverSnap = await tx.get(giverRef);
+          if (giverSnap.exists()) throw new Error("ALREADY_SPUN");
+
+          const allDocs = await getDocs(drawsCol);
+          const taken = new Set();
+          const alreadyGave = new Set();
+          allDocs.forEach((d) => {
+            const data = d.data();
+            if (data.receiver) taken.add(data.receiver);
+            if (data.giver) alreadyGave.add(data.giver);
+          });
+
+          const available = PARTICIPANTS.filter((p) => p !== giver && !taken.has(p));
+          if (!available.length) throw new Error("NO_RECEIVERS");
+
+          const remainingGiversAfterThis = PARTICIPANTS.filter(
+            (p) => p !== giver && !alreadyGave.has(p)
+          );
+          let pool = available;
+          if (remainingGiversAfterThis.length === 1) {
+            const lastGiver = remainingGiversAfterThis[0];
+            const filtered = available.filter((r) => r !== lastGiver);
+            if (filtered.length > 0) pool = filtered;
+          }
+
+          receiversSnapshot = available;
+          chosenReceiver = pool[Math.floor(Math.random() * pool.length)];
+
+          tx.set(giverRef, {
+            giver,
+            receiver: chosenReceiver,
+            createdAt: serverTimestamp()
+          });
+        });
+
+        const chosenIdx = Math.max(0, receiversSnapshot.indexOf(chosenReceiver));
+        animateSpin(receiversSnapshot, chosenIdx, () => {
+          resultName.textContent = chosenReceiver;
+          resultBox.style.display = "block";
+          statusText.textContent = "¡Listo! Tu giro quedó guardado.";
+          isSpinning = false;
+        });
+      } catch (err) {
+        isSpinning = false;
+        statusText.className = "status error";
+        statusText.textContent = err.message === "ALREADY_SPUN"
+          ? "Este nombre ya había girado."
+          : "No se pudo completar el giro. Intenta de nuevo.";
+        refreshUI();
+      }
+    });
+
+    selectEl.addEventListener("change", () => {
+      if (!isSpinning) refreshUI();
+    });
+
+    // Panel Admin
+    const adminPanel = document.getElementById("adminPanel");
+    const toggleAdminBtn = document.getElementById("toggleAdminBtn");
+    const adminLoginBtn = document.getElementById("adminLoginBtn");
+    const adminPassInput = document.getElementById("adminPassInput");
+    const adminAuth = document.getElementById("adminAuth");
+    const adminContent = document.getElementById("adminContent");
+    const adminTableBody = document.getElementById("adminTableBody");
+    const countText = document.getElementById("countText");
+    const totalText = document.getElementById("totalText");
+
+    toggleAdminBtn.addEventListener("click", () => {
+      adminPanel.style.display = adminPanel.style.display === "block" ? "none" : "block";
+    });
+
+    adminLoginBtn.addEventListener("click", () => {
+      if (adminPassInput.value === ADMIN_PASS) {
+        adminUnlocked = true;
+        adminAuth.style.display = "none";
+        adminContent.style.display = "block";
+        renderAdminTable();
+      } else {
+        alert("Contraseña incorrecta.");
+      }
+    });
+
+    document.getElementById("txtUpload").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file || !adminUnlocked) return;
+
+      const text = await file.text();
+      const uniqueNames = Array.from(new Set(parseNamesFromTxt(text)));
+
+      if (uniqueNames.length < 2) {
+        alert("El archivo necesita al menos 2 nombres.");
+        return;
+      }
+
+      await setDoc(configDocRef, {
+        list: uniqueNames,
+        updatedAt: serverTimestamp()
+      });
+
+      alert(`Se cargaron ${uniqueNames.length} participantes.`);
+    });
+
+    function renderAdminTable() {
+      const rows = Array.from(drawsMap.values());
+      countText.textContent = rows.length;
+      totalText.textContent = PARTICIPANTS.length;
+      adminTableBody.innerHTML = rows.map((r, i) => {
+        const time = r.createdAt?.toDate ? r.createdAt.toDate().toLocaleTimeString() : "-";
+        return `<tr><td>${i + 1}</td><td>${r.giver}</td><td>${r.receiver}</td><td>${time}</td></tr>`;
+      }).join("");
+    }
+
+    document.getElementById("exportCsvBtn").addEventListener("click", () => {
+      const rows = [["Quien gira", "Le toca"]];
+      drawsMap.forEach((r) => rows.push([r.giver, r.receiver]));
+      const csv = rows.map((e) => e.map((v) => `"${v}"`).join(",")).join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "intercambio.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    document.getElementById("resetAllBtn").addEventListener("click", async () => {
+      if (!confirm("¿Borrar todos los registros del intercambio?")) return;
+      const snap = await getDocs(drawsCol);
+      await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+      resultBox.style.display = "none";
+    });
+
+    onSnapshot(configDocRef, (snap) => {
+      PARTICIPANTS = snap.exists() && Array.isArray(snap.data().list) ? snap.data().list : [];
+      if (!isSpinning) refreshUI();
+    });
+
+    onSnapshot(drawsCol, (snapshot) => {
+      drawsMap = new Map();
+      snapshot.forEach((d) => {
+        const data = d.data();
+        if (data.giver && data.receiver) drawsMap.set(data.giver, data);
+      });
+      if (!isSpinning) refreshUI();
+    }, (err) => {
+      statusText.className = "status error";
+      statusText.textContent = "Error de conexión. Revisa que Firestore esté creado en modo de prueba.";
+      console.error(err);
+    });
+  </script>
+</body>
+</html>
