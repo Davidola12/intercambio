@@ -26,7 +26,7 @@
       align-items: center;
       padding: 20px;
     }
-    .container { width: 100%; max-width: 860px; }
+    .container { width: 100%; max-width: 880px; }
     header {
       display: flex;
       justify-content: space-between;
@@ -114,6 +114,18 @@
     .status { font-size: 0.92rem; color: var(--muted); margin-top: 10px; }
     .error { color: #fca5a5; }
     .admin-panel { margin-top: 18px; display: none; }
+    .add-name-row { display: flex; gap: 10px; align-items: stretch; margin-top: 6px; }
+    .add-name-row input { margin-bottom: 0; flex: 1; }
+    .add-name-row button { width: auto; padding: 0 18px; white-space: nowrap; }
+    .names-preview {
+      margin-top: 10px;
+      font-size: 0.84rem;
+      color: var(--muted);
+      background: rgba(15, 23, 42, 0.6);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
     table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.9rem; }
     th, td { text-align: left; padding: 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
     .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
@@ -226,7 +238,8 @@
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
           <strong>
             Registros: <span id="approvedCount">0</span> aprobados ·
-            <span id="pendingCount">0</span> pendientes
+            <span id="pendingCount">0</span> pendientes ·
+            Lista base: <span id="baseCount">0</span>
           </strong>
           <div class="admin-actions">
             <button class="secondary" id="exportCsvBtn">Descargar CSV</button>
@@ -234,10 +247,20 @@
           </div>
         </div>
 
+        <div style="margin-top:14px;">
+          <label for="addNameInput">Agregar nombres a la lista base (sin borrar lo que ya llevas)</label>
+          <div class="add-name-row">
+            <input id="addNameInput" type="text" placeholder="Ej. Tío Pedro (o separados por coma)" autocomplete="off" />
+            <button class="btn-ok" id="addNameBtn">+ Agregar</button>
+          </div>
+        </div>
+
         <div style="margin-top:12px;">
-          <label for="txtUpload">Subir lista base en .txt (opcional, referencia)</label>
+          <label for="txtUpload">Combinar / subir lista base en .txt (no borra registros existentes)</label>
           <input type="file" id="txtUpload" accept=".txt,text/plain" />
         </div>
+
+        <div class="names-preview" id="baseListPreview">Lista base: sin nombres cargados aún.</div>
 
         <table>
           <thead>
@@ -269,7 +292,7 @@
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import {
       getFirestore, doc, collection, onSnapshot, runTransaction,
-      getDocs, deleteDoc, setDoc, updateDoc, serverTimestamp
+      getDocs, deleteDoc, setDoc, updateDoc, arrayUnion, serverTimestamp
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     const ADMIN_PASS = "admin1234";
@@ -396,25 +419,37 @@
       return encodeURIComponent(normalize(name));
     }
 
-    function parseNamesFromTxt(rawText) {
+    function parseNamesFromText(rawText) {
       return rawText
-        .split(/\r?\n/)
+        .split(/[\r\n,]+/)
         .map((line) => line.replace(/^\s*\d+\s*[\).\-\:]\s*/, "").trim())
         .filter(Boolean);
     }
 
-    function getAllKnownNames() {
+    function mergeUniqueNames(existing, incoming) {
       const map = new Map();
-      baseList.forEach((n) => map.set(normalize(n), n));
-      drawsDocs.forEach((d) => {
-        if (d.giver && !map.has(normalize(d.giver))) map.set(normalize(d.giver), d.giver);
-        if (d.receiver && !map.has(normalize(d.receiver))) map.set(normalize(d.receiver), d.receiver);
+      (existing || []).forEach((n) => {
+        const clean = String(n || "").trim();
+        if (clean && !map.has(normalize(clean))) map.set(normalize(clean), clean);
+      });
+      (incoming || []).forEach((n) => {
+        const clean = String(n || "").trim();
+        if (clean && !map.has(normalize(clean))) map.set(normalize(clean), clean);
       });
       return Array.from(map.values());
     }
 
+    function getAllKnownNames() {
+      const extraFromDraws = [];
+      drawsDocs.forEach((d) => {
+        if (d.giver) extraFromDraws.push(d.giver);
+        if (d.receiver) extraFromDraws.push(d.receiver);
+      });
+      return mergeUniqueNames(baseList, extraFromDraws);
+    }
+
     function getAvailableReceivers(giver) {
-      const taken = new Set(drawsDocs.map((d) => normalize(d.receiver)));
+      const taken = new Set(drawsDocs.map((d) => normalize(d.receiver)).filter(Boolean));
       const pool = getAllKnownNames();
       return pool.filter((p) => normalize(p) !== normalize(giver) && !taken.has(normalize(p)));
     }
@@ -580,6 +615,10 @@
     const adminTableBody = document.getElementById("adminTableBody");
     const approvedCount = document.getElementById("approvedCount");
     const pendingCount = document.getElementById("pendingCount");
+    const baseCount = document.getElementById("baseCount");
+    const baseListPreview = document.getElementById("baseListPreview");
+    const addNameInput = document.getElementById("addNameInput");
+    const addNameBtn = document.getElementById("addNameBtn");
 
     toggleAdminBtn.addEventListener("click", () => {
       adminPanel.style.display = adminPanel.style.display === "block" ? "none" : "block";
@@ -596,13 +635,52 @@
       }
     });
 
+    async function appendNamesToBase(newNames) {
+      const existingNorm = new Set(baseList.map((n) => normalize(n)));
+      const toAdd = [];
+      newNames.forEach((n) => {
+        const key = normalize(n);
+        if (key && !existingNorm.has(key)) {
+          existingNorm.add(key);
+          toAdd.push(n);
+        }
+      });
+
+      if (!toAdd.length) {
+        alert("Esos nombres ya estaban en la lista base.");
+        return;
+      }
+
+      await setDoc(
+        configDocRef,
+        { list: arrayUnion(...toAdd), updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      alert(`Se agregaron ${toAdd.length} nombre(s) sin borrar los datos anteriores.`);
+    }
+
+    addNameBtn.addEventListener("click", async () => {
+      if (!adminUnlocked) return;
+      const names = parseNamesFromText(addNameInput.value);
+      if (!names.length) return;
+      await appendNamesToBase(names);
+      addNameInput.value = "";
+    });
+
+    addNameInput.addEventListener("keydown", async (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        addNameBtn.click();
+      }
+    });
+
     document.getElementById("txtUpload").addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       if (!file || !adminUnlocked) return;
       const text = await file.text();
-      const uniqueNames = Array.from(new Set(parseNamesFromTxt(text)));
-      await setDoc(configDocRef, { list: uniqueNames, updatedAt: serverTimestamp() });
-      alert(`Lista base cargada (${uniqueNames.length} nombres).`);
+      const names = parseNamesFromText(text);
+      await appendNamesToBase(names);
+      e.target.value = "";
     });
 
     function renderAdminTable() {
@@ -610,6 +688,11 @@
       const pending = drawsDocs.filter((d) => d.status !== "approved").length;
       approvedCount.textContent = approved;
       pendingCount.textContent = pending;
+      baseCount.textContent = baseList.length;
+
+      baseListPreview.textContent = baseList.length
+        ? `Lista base (${baseList.length}): ${baseList.join(", ")}`
+        : "Lista base: sin nombres cargados aún.";
 
       adminTableBody.innerHTML = drawsDocs.map((d, i) => {
         const isApproved = d.status === "approved";
@@ -649,7 +732,7 @@
     });
 
     document.getElementById("resetAllBtn").addEventListener("click", async () => {
-      if (!confirm("¿Borrar todos los registros?")) return;
+      if (!confirm("¿Borrar todos los registros del sorteo?")) return;
       const snap = await getDocs(drawsCol);
       await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
       resultBox.style.display = "none";
