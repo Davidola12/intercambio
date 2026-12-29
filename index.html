@@ -124,12 +124,7 @@
       border-radius: 12px;
       padding: 12px;
     }
-    .chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 10px;
-    }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
     .chip {
       display: inline-flex;
       align-items: center;
@@ -148,6 +143,16 @@
       font-size: 0.95rem;
       line-height: 1;
     }
+    .toggle-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.88rem;
+      color: var(--text);
+      margin-top: 10px;
+      cursor: pointer;
+    }
+    .toggle-check input { width: auto; margin: 0; }
     table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.9rem; }
     th, td { text-align: left; padding: 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
     .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
@@ -156,7 +161,6 @@
     .admin-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
     .hint { font-size: 0.82rem; color: var(--muted); margin-top: -6px; margin-bottom: 12px; }
 
-    /* Ventana emergente con fuegos artificiales */
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -269,6 +273,11 @@
           </div>
         </div>
 
+        <label class="toggle-check">
+          <input type="checkbox" id="hideAssignedCheckbox" checked />
+          Ocultar de la ruleta a quienes ya salieron en registros (aprobados o pendientes)
+        </label>
+
         <div style="margin-top:14px;">
           <label for="addNameInput">Agregar nombres a la ruleta (no borra registros)</label>
           <div class="add-name-row">
@@ -308,7 +317,6 @@
     </div>
   </div>
 
-  <!-- Ventana emergente con fuegos artificiales -->
   <div class="modal-backdrop" id="resultModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-card">
       <canvas id="fireworksCanvas" width="460" height="380"></canvas>
@@ -341,7 +349,7 @@
       messagingSenderId: "909199581057",
       appId: "1:909199581057:web:3e0c2292033ebac895280",
       measurementId: "G-YHHF102ZP4"
-    }; //[cite: 2]
+    };
 
     const app = initializeApp(firebaseConfig);
     const db = getFirestore(app);
@@ -353,10 +361,10 @@
     const statusText = document.getElementById("statusText");
     const resultBox = document.getElementById("resultBox");
     const resultTitle = document.getElementById("resultTitle");
+    const hideAssignedCheckbox = document.getElementById("hideAssignedCheckbox");
     const canvas = document.getElementById("wheel");
     const ctx = canvas.getContext("2d");
 
-    // Modal y fuegos artificiales
     const resultModal = document.getElementById("resultModal");
     const modalGiver = document.getElementById("modalGiver");
     const modalTitle = document.getElementById("modalTitle");
@@ -414,7 +422,6 @@
       modalTitle.textContent = msg;
       resultTitle.textContent = msg;
       resultBox.style.display = "block";
-
       resultModal.classList.add("open");
       fwParticles = [];
       spawnBurst();
@@ -468,8 +475,25 @@
       return Array.from(map.values());
     }
 
+    function getTakenSet() {
+      return new Set(drawsDocs.map((d) => normalize(d.receiver)).filter(Boolean));
+    }
+
+    function getWheelDisplayItems(giver) {
+      const taken = getTakenSet();
+      const normGiver = normalize(giver);
+      const filterTaken = hideAssignedCheckbox.checked;
+      return participantsList.filter((p) => {
+        const key = normalize(p);
+        if (!key) return false;
+        if (normGiver && key === normGiver) return false;
+        if (filterTaken && taken.has(key)) return false;
+        return true;
+      });
+    }
+
     function getAvailableReceivers(giver) {
-      const taken = new Set(drawsDocs.map((d) => normalize(d.receiver)).filter(Boolean));
+      const taken = getTakenSet();
       const normGiver = normalize(giver);
       return participantsList.filter((p) => {
         const key = normalize(p);
@@ -526,6 +550,7 @@
       const giver = nameInput.value.trim();
       const normGiver = normalize(giver);
       const existing = drawsDocs.find((d) => normalize(d.giver) === normGiver);
+      const displayItems = getWheelDisplayItems(giver);
 
       if (!participantsList.length) {
         spinBtn.disabled = true;
@@ -535,13 +560,13 @@
       } else if (!giver) {
         spinBtn.disabled = true;
         statusText.className = "status";
-        statusText.textContent = "Escribe tu nombre para habilitar la ruleta.";
-        drawWheel(participantsList);
+        statusText.textContent = `Escribe tu nombre (${displayItems.length} visibles en ruleta).`;
+        drawWheel(displayItems);
       } else if (existing) {
         spinBtn.disabled = true;
         statusText.className = "status error";
         statusText.textContent = `${existing.giver} ya realizó su tiro (${existing.status === "approved" ? "aprobado" : "pendiente de revisión"}).`;
-        drawWheel(getAvailableReceivers(giver));
+        drawWheel(displayItems);
       } else {
         const receivers = getAvailableReceivers(giver);
         spinBtn.disabled = isSpinning || receivers.length === 0;
@@ -549,7 +574,7 @@
         statusText.textContent = receivers.length
           ? `Listo para ${giver} (${receivers.length} opciones disponibles).`
           : "No quedan opciones libres.";
-        drawWheel(receivers);
+        drawWheel(displayItems);
       }
 
       if (adminUnlocked) renderAdminTable();
@@ -598,9 +623,10 @@
       statusText.textContent = "Girando ruleta...";
 
       const chosenReceiver = receivers[Math.floor(Math.random() * receivers.length)];
-      const chosenIdx = Math.max(0, receivers.indexOf(chosenReceiver));
+      const displayItems = getWheelDisplayItems(giver);
+      const chosenIdx = Math.max(0, displayItems.indexOf(chosenReceiver));
 
-      animateSpin(receivers, chosenIdx, async () => {
+      animateSpin(displayItems, chosenIdx, async () => {
         const giverRef = doc(db, "draws", slug(giver));
         try {
           await runTransaction(db, async (tx) => {
@@ -633,7 +659,10 @@
       if (!isSpinning) refreshUI();
     });
 
-    // Panel Admin
+    hideAssignedCheckbox.addEventListener("change", () => {
+      if (!isSpinning) refreshUI();
+    });
+
     const adminPanel = document.getElementById("adminPanel");
     const toggleAdminBtn = document.getElementById("toggleAdminBtn");
     const adminLoginBtn = document.getElementById("adminLoginBtn");
@@ -705,7 +734,7 @@
       const file = e.target.files?.[0];
       if (!file || !adminUnlocked) return;
       const names = parseNamesFromText(await file.text());
-      if (!confirm(`¿Reemplazar la lista de ruleta por ${names.length} nombres del .txt? Los registros de draws NO se borran.`)) {
+      if (!confirm(`¿Reemplazar la lista de ruleta por ${names.length} nombres del .txt? Los registros NO se borran.`)) {
         e.target.value = "";
         return;
       }
