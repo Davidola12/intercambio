@@ -33,8 +33,10 @@
       align-items: center;
       gap: 12px;
       margin-bottom: 18px;
+      flex-wrap: wrap;
     }
     h1 { font-size: 1.45rem; margin: 0; }
+    .header-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     .card {
       background: var(--card);
       border: 1px solid rgba(255,255,255,0.08);
@@ -153,6 +155,11 @@
       cursor: pointer;
     }
     .toggle-check input { width: auto; margin: 0; }
+    .validation-note {
+      margin-top: 10px;
+      font-size: 0.85rem;
+      color: #a7f3d0;
+    }
     table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.9rem; }
     th, td { text-align: left; padding: 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
     .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
@@ -227,7 +234,10 @@
   <div class="container">
     <header>
       <h1>🎁 Ruleta de Intercambio</h1>
-      <button class="secondary" id="toggleAdminBtn">Panel Admin</button>
+      <div class="header-actions">
+        <button class="secondary" id="headerRefreshBtn" title="Validar 'Le toca' y actualizar ruleta">🔄 Refrescar</button>
+        <button class="secondary" id="toggleAdminBtn">Panel Admin</button>
+      </div>
     </header>
 
     <div class="card grid">
@@ -268,14 +278,17 @@
             En ruleta: <span id="baseCount">0</span>
           </strong>
           <div class="admin-actions">
+            <button class="btn-ok btn-mini" id="adminRefreshBtn">🔄 Validar y refrescar ruleta</button>
             <button class="secondary" id="exportCsvBtn">Descargar CSV</button>
             <button class="secondary" id="resetAllBtn" style="background:rgba(239,68,68,0.25);color:#fecaca;">Reiniciar registros</button>
           </div>
         </div>
 
+        <div class="validation-note" id="validationNote">Listo para validar nombres de "Le toca".</div>
+
         <label class="toggle-check">
           <input type="checkbox" id="hideAssignedCheckbox" checked />
-          Ocultar de la ruleta a quienes ya salieron en registros (aprobados o pendientes)
+          Ocultar de la ruleta a quienes ya salieron en "Le toca" (aprobados o pendientes)
         </label>
 
         <div style="margin-top:14px;">
@@ -336,7 +349,7 @@
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import {
       getFirestore, doc, collection, onSnapshot, runTransaction,
-      getDocs, deleteDoc, setDoc, updateDoc, arrayUnion, serverTimestamp
+      getDoc, getDocs, deleteDoc, setDoc, updateDoc, arrayUnion, serverTimestamp
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     const ADMIN_PASS = "admin1234";
@@ -362,6 +375,9 @@
     const resultBox = document.getElementById("resultBox");
     const resultTitle = document.getElementById("resultTitle");
     const hideAssignedCheckbox = document.getElementById("hideAssignedCheckbox");
+    const headerRefreshBtn = document.getElementById("headerRefreshBtn");
+    const adminRefreshBtn = document.getElementById("adminRefreshBtn");
+    const validationNote = document.getElementById("validationNote");
     const canvas = document.getElementById("wheel");
     const ctx = canvas.getContext("2d");
 
@@ -475,12 +491,12 @@
       return Array.from(map.values());
     }
 
-    function getTakenSet() {
+    function getTakenReceiverSet() {
       return new Set(drawsDocs.map((d) => normalize(d.receiver)).filter(Boolean));
     }
 
     function getWheelDisplayItems(giver) {
-      const taken = getTakenSet();
+      const taken = getTakenReceiverSet();
       const normGiver = normalize(giver);
       const filterTaken = hideAssignedCheckbox.checked;
       return participantsList.filter((p) => {
@@ -493,7 +509,7 @@
     }
 
     function getAvailableReceivers(giver) {
-      const taken = getTakenSet();
+      const taken = getTakenReceiverSet();
       const normGiver = normalize(giver);
       return participantsList.filter((p) => {
         const key = normalize(p);
@@ -579,6 +595,47 @@
 
       if (adminUnlocked) renderAdminTable();
     }
+
+    async function refreshAndValidateWheel() {
+      if (isSpinning) return;
+      headerRefreshBtn.disabled = true;
+      adminRefreshBtn.disabled = true;
+      statusText.className = "status";
+      statusText.textContent = "Validando 'Le toca' y actualizando ruleta...";
+
+      try {
+        const [configSnap, drawsSnap] = await Promise.all([
+          getDoc(configDocRef),
+          getDocs(drawsCol)
+        ]);
+
+        const rawList = configSnap.exists() && Array.isArray(configSnap.data().list)
+          ? configSnap.data().list
+          : [];
+        participantsList = parseNamesFromText(rawList.join("\n"));
+        drawsDocs = drawsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+        const takenSet = getTakenReceiverSet();
+        const excludedMatches = participantsList.filter((p) => takenSet.has(normalize(p)));
+        const visibleCount = getWheelDisplayItems(nameInput.value.trim()).length;
+
+        validationNote.textContent =
+          `Validación lista (${new Date().toLocaleTimeString()}): ${participantsList.length} en lista · ` +
+          `${excludedMatches.length} excluidos por "Le toca" · ${visibleCount} visibles en ruleta.`;
+
+        refreshUI();
+      } catch (err) {
+        statusText.className = "status error";
+        statusText.textContent = "No se pudo refrescar la lista. Intenta de nuevo.";
+        console.error(err);
+      } finally {
+        headerRefreshBtn.disabled = false;
+        adminRefreshBtn.disabled = false;
+      }
+    }
+
+    headerRefreshBtn.addEventListener("click", refreshAndValidateWheel);
+    adminRefreshBtn.addEventListener("click", refreshAndValidateWheel);
 
     function animateSpin(items, chosenIndex, onDone) {
       const slice = (Math.PI * 2) / items.length;
@@ -704,7 +761,8 @@
         { list: arrayUnion(...toAdd), updatedAt: serverTimestamp() },
         { merge: true }
       );
-      alert(`Se agregaron ${toAdd.length} nombre(s) a la ruleta.`);
+      await refreshAndValidateWheel();
+      alert(`Se agregaron ${toAdd.length} nombre(s) y se refrescó la ruleta.`);
     }
 
     addNameBtn.addEventListener("click", async () => {
@@ -739,6 +797,7 @@
         return;
       }
       await setDoc(configDocRef, { list: names, updatedAt: serverTimestamp() }, { merge: true });
+      await refreshAndValidateWheel();
       alert("Lista de ruleta actualizada.");
       e.target.value = "";
     });
@@ -747,6 +806,7 @@
       if (!adminUnlocked) return;
       if (!confirm("¿Vaciar la lista de nombres de la ruleta? Los registros ya guardados NO se borran.")) return;
       await setDoc(configDocRef, { list: [], updatedAt: serverTimestamp() }, { merge: true });
+      await refreshAndValidateWheel();
     });
 
     participantsChips.addEventListener("click", async (e) => {
@@ -758,6 +818,7 @@
       if (!confirm(`¿Quitar "${removed}" de la ruleta? Su registro en la tabla NO se borra.`)) return;
       const nextList = participantsList.filter((_, i) => i !== idx);
       await setDoc(configDocRef, { list: nextList, updatedAt: serverTimestamp() }, { merge: true });
+      await refreshAndValidateWheel();
     });
 
     function renderAdminTable() {
@@ -794,9 +855,13 @@
       if (!btn || !adminUnlocked) return;
       const { action, id } = btn.dataset;
       const ref = doc(db, "draws", id);
-      if (action === "approve") await updateDoc(ref, { status: "approved" });
+      if (action === "approve") {
+        await updateDoc(ref, { status: "approved" });
+        await refreshAndValidateWheel();
+      }
       if (action === "delete" && confirm("¿Borrar este registro para que vuelva a girar?")) {
         await deleteDoc(ref);
+        await refreshAndValidateWheel();
       }
     });
 
@@ -819,10 +884,12 @@
       await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
       resultBox.style.display = "none";
       closeResultModal();
+      await refreshAndValidateWheel();
     });
 
     onSnapshot(configDocRef, (snap) => {
-      participantsList = snap.exists() && Array.isArray(snap.data().list) ? snap.data().list : [];
+      const rawList = snap.exists() && Array.isArray(snap.data().list) ? snap.data().list : [];
+      participantsList = parseNamesFromText(rawList.join("\n"));
       if (!isSpinning) refreshUI();
     });
 
