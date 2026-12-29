@@ -36,7 +36,6 @@
       flex-wrap: wrap;
     }
     h1 { font-size: 1.45rem; margin: 0; }
-    .header-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     .card {
       background: var(--card);
       border: 1px solid rgba(255,255,255,0.08);
@@ -234,10 +233,7 @@
   <div class="container">
     <header>
       <h1>🎁 Ruleta de Intercambio</h1>
-      <div class="header-actions">
-        <button class="secondary" id="headerRefreshBtn" title="Validar 'Le toca' y actualizar ruleta">🔄 Refrescar</button>
-        <button class="secondary" id="toggleAdminBtn">Panel Admin</button>
-      </div>
+      <button class="secondary" id="toggleAdminBtn">Panel Admin</button>
     </header>
 
     <div class="card grid">
@@ -375,7 +371,6 @@
     const resultBox = document.getElementById("resultBox");
     const resultTitle = document.getElementById("resultTitle");
     const hideAssignedCheckbox = document.getElementById("hideAssignedCheckbox");
-    const headerRefreshBtn = document.getElementById("headerRefreshBtn");
     const adminRefreshBtn = document.getElementById("adminRefreshBtn");
     const validationNote = document.getElementById("validationNote");
     const canvas = document.getElementById("wheel");
@@ -598,10 +593,8 @@
 
     async function refreshAndValidateWheel() {
       if (isSpinning) return;
-      headerRefreshBtn.disabled = true;
       adminRefreshBtn.disabled = true;
-      statusText.className = "status";
-      statusText.textContent = "Validando 'Le toca' y actualizando ruleta...";
+      validationNote.textContent = "Validando 'Le toca' y actualizando ruleta...";
 
       try {
         const [configSnap, drawsSnap] = await Promise.all([
@@ -625,16 +618,13 @@
 
         refreshUI();
       } catch (err) {
-        statusText.className = "status error";
-        statusText.textContent = "No se pudo refrescar la lista. Intenta de nuevo.";
+        validationNote.textContent = "No se pudo refrescar la lista. Intenta de nuevo.";
         console.error(err);
       } finally {
-        headerRefreshBtn.disabled = false;
         adminRefreshBtn.disabled = false;
       }
     }
 
-    headerRefreshBtn.addEventListener("click", refreshAndValidateWheel);
     adminRefreshBtn.addEventListener("click", refreshAndValidateWheel);
 
     function animateSpin(items, chosenIndex, onDone) {
