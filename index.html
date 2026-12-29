@@ -26,7 +26,7 @@
       align-items: center;
       padding: 20px;
     }
-    .container { width: 100%; max-width: 880px; }
+    .container { width: 100%; max-width: 900px; }
     header {
       display: flex;
       justify-content: space-between;
@@ -117,14 +117,36 @@
     .add-name-row { display: flex; gap: 10px; align-items: stretch; margin-top: 6px; }
     .add-name-row input { margin-bottom: 0; flex: 1; }
     .add-name-row button { width: auto; padding: 0 18px; white-space: nowrap; }
-    .names-preview {
-      margin-top: 10px;
-      font-size: 0.84rem;
-      color: var(--muted);
-      background: rgba(15, 23, 42, 0.6);
+    .participants-box {
+      margin-top: 12px;
+      background: rgba(15, 23, 42, 0.65);
       border: 1px solid rgba(255,255,255,0.08);
-      border-radius: 10px;
-      padding: 10px 12px;
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(255,255,255,0.09);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 999px;
+      padding: 5px 10px;
+      font-size: 0.85rem;
+    }
+    .chip button {
+      width: auto;
+      padding: 0 4px;
+      background: transparent;
+      color: #fca5a5;
+      font-size: 0.95rem;
+      line-height: 1;
     }
     table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.9rem; }
     th, td { text-align: left; padding: 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
@@ -239,28 +261,42 @@
           <strong>
             Registros: <span id="approvedCount">0</span> aprobados ·
             <span id="pendingCount">0</span> pendientes ·
-            Lista base: <span id="baseCount">0</span>
+            En ruleta: <span id="baseCount">0</span>
           </strong>
           <div class="admin-actions">
             <button class="secondary" id="exportCsvBtn">Descargar CSV</button>
-            <button class="secondary" id="resetAllBtn" style="background:rgba(239,68,68,0.25);color:#fecaca;">Reiniciar todo</button>
+            <button class="secondary" id="resetAllBtn" style="background:rgba(239,68,68,0.25);color:#fecaca;">Reiniciar registros</button>
           </div>
         </div>
 
         <div style="margin-top:14px;">
-          <label for="addNameInput">Agregar nombres a la lista base (sin borrar lo que ya llevas)</label>
+          <label for="addNameInput">Agregar nombres a la ruleta (no borra registros)</label>
           <div class="add-name-row">
             <input id="addNameInput" type="text" placeholder="Ej. Tío Pedro (o separados por coma)" autocomplete="off" />
             <button class="btn-ok" id="addNameBtn">+ Agregar</button>
           </div>
         </div>
 
-        <div style="margin-top:12px;">
-          <label for="txtUpload">Combinar / subir lista base en .txt (no borra registros existentes)</label>
-          <input type="file" id="txtUpload" accept=".txt,text/plain" />
+        <div class="admin-actions" style="margin-top:10px;">
+          <label class="secondary" for="txtUploadMerge" style="margin:0;cursor:pointer;">
+            Combinar .txt (sin duplicar)
+            <input type="file" id="txtUploadMerge" accept=".txt,text/plain" style="display:none;" />
+          </label>
+          <label class="secondary" for="txtUploadReplace" style="margin:0;cursor:pointer;">
+            Reemplazar lista de ruleta con .txt
+            <input type="file" id="txtUploadReplace" accept=".txt,text/plain" style="display:none;" />
+          </label>
+          <button class="secondary" id="clearParticipantsBtn" style="background:rgba(239,68,68,0.18);color:#fca5a5;">
+            Vaciar lista de ruleta
+          </button>
         </div>
 
-        <div class="names-preview" id="baseListPreview">Lista base: sin nombres cargados aún.</div>
+        <div class="participants-box">
+          <div style="font-size:0.88rem;color:var(--muted);">
+            Participantes en ruleta (clic en <strong>×</strong> para quitar uno sin borrar los registros):
+          </div>
+          <div class="chips" id="participantsChips"></div>
+        </div>
 
         <table>
           <thead>
@@ -400,7 +436,7 @@
 
     closeModalBtn.addEventListener("click", closeResultModal);
 
-    let baseList = [];
+    let participantsList = [];
     let drawsDocs = [];
     let currentAngle = 0;
     let isSpinning = false;
@@ -420,38 +456,25 @@
     }
 
     function parseNamesFromText(rawText) {
-      return rawText
-        .split(/[\r\n,]+/)
-        .map((line) => line.replace(/^\s*\d+\s*[\).\-\:]\s*/, "").trim())
-        .filter(Boolean);
-    }
-
-    function mergeUniqueNames(existing, incoming) {
       const map = new Map();
-      (existing || []).forEach((n) => {
-        const clean = String(n || "").trim();
-        if (clean && !map.has(normalize(clean))) map.set(normalize(clean), clean);
-      });
-      (incoming || []).forEach((n) => {
-        const clean = String(n || "").trim();
-        if (clean && !map.has(normalize(clean))) map.set(normalize(clean), clean);
-      });
+      rawText
+        .split(/[\r\n,]+/)
+        .map((line) => line.replace(/^\s*\d+\s*[\).\-\:]\s*/, "").replace(/\s+/g, " ").trim())
+        .filter(Boolean)
+        .forEach((n) => {
+          const key = normalize(n);
+          if (!map.has(key)) map.set(key, n);
+        });
       return Array.from(map.values());
-    }
-
-    function getAllKnownNames() {
-      const extraFromDraws = [];
-      drawsDocs.forEach((d) => {
-        if (d.giver) extraFromDraws.push(d.giver);
-        if (d.receiver) extraFromDraws.push(d.receiver);
-      });
-      return mergeUniqueNames(baseList, extraFromDraws);
     }
 
     function getAvailableReceivers(giver) {
       const taken = new Set(drawsDocs.map((d) => normalize(d.receiver)).filter(Boolean));
-      const pool = getAllKnownNames();
-      return pool.filter((p) => normalize(p) !== normalize(giver) && !taken.has(normalize(p)));
+      const normGiver = normalize(giver);
+      return participantsList.filter((p) => {
+        const key = normalize(p);
+        return key && key !== normGiver && !taken.has(key);
+      });
     }
 
     function drawWheel(items, highlightIndex = -1) {
@@ -468,7 +491,7 @@
         ctx.fillStyle = "#f8fafc";
         ctx.font = "600 15px system-ui";
         ctx.textAlign = "center";
-        ctx.fillText("Sin nombres libres", cx, cy);
+        ctx.fillText(participantsList.length ? "Sin nombres libres" : "Agrega nombres en Admin", cx, cy);
         return;
       }
 
@@ -504,11 +527,16 @@
       const normGiver = normalize(giver);
       const existing = drawsDocs.find((d) => normalize(d.giver) === normGiver);
 
-      if (!giver) {
+      if (!participantsList.length) {
+        spinBtn.disabled = true;
+        statusText.className = "status";
+        statusText.textContent = "Aún no hay participantes en la ruleta. Entra a Panel Admin.";
+        drawWheel([]);
+      } else if (!giver) {
         spinBtn.disabled = true;
         statusText.className = "status";
         statusText.textContent = "Escribe tu nombre para habilitar la ruleta.";
-        drawWheel(getAllKnownNames());
+        drawWheel(participantsList);
       } else if (existing) {
         spinBtn.disabled = true;
         statusText.className = "status error";
@@ -616,7 +644,7 @@
     const approvedCount = document.getElementById("approvedCount");
     const pendingCount = document.getElementById("pendingCount");
     const baseCount = document.getElementById("baseCount");
-    const baseListPreview = document.getElementById("baseListPreview");
+    const participantsChips = document.getElementById("participantsChips");
     const addNameInput = document.getElementById("addNameInput");
     const addNameBtn = document.getElementById("addNameBtn");
 
@@ -636,27 +664,18 @@
     });
 
     async function appendNamesToBase(newNames) {
-      const existingNorm = new Set(baseList.map((n) => normalize(n)));
-      const toAdd = [];
-      newNames.forEach((n) => {
-        const key = normalize(n);
-        if (key && !existingNorm.has(key)) {
-          existingNorm.add(key);
-          toAdd.push(n);
-        }
-      });
-
+      const existingNorm = new Set(participantsList.map((n) => normalize(n)));
+      const toAdd = newNames.filter((n) => !existingNorm.has(normalize(n)));
       if (!toAdd.length) {
-        alert("Esos nombres ya estaban en la lista base.");
+        alert("Esos nombres ya están en la lista de la ruleta.");
         return;
       }
-
       await setDoc(
         configDocRef,
         { list: arrayUnion(...toAdd), updatedAt: serverTimestamp() },
         { merge: true }
       );
-      alert(`Se agregaron ${toAdd.length} nombre(s) sin borrar los datos anteriores.`);
+      alert(`Se agregaron ${toAdd.length} nombre(s) a la ruleta.`);
     }
 
     addNameBtn.addEventListener("click", async () => {
@@ -674,13 +693,42 @@
       }
     });
 
-    document.getElementById("txtUpload").addEventListener("change", async (e) => {
+    document.getElementById("txtUploadMerge").addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       if (!file || !adminUnlocked) return;
-      const text = await file.text();
-      const names = parseNamesFromText(text);
+      const names = parseNamesFromText(await file.text());
       await appendNamesToBase(names);
       e.target.value = "";
+    });
+
+    document.getElementById("txtUploadReplace").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file || !adminUnlocked) return;
+      const names = parseNamesFromText(await file.text());
+      if (!confirm(`¿Reemplazar la lista de ruleta por ${names.length} nombres del .txt? Los registros de draws NO se borran.`)) {
+        e.target.value = "";
+        return;
+      }
+      await setDoc(configDocRef, { list: names, updatedAt: serverTimestamp() }, { merge: true });
+      alert("Lista de ruleta actualizada.");
+      e.target.value = "";
+    });
+
+    document.getElementById("clearParticipantsBtn").addEventListener("click", async () => {
+      if (!adminUnlocked) return;
+      if (!confirm("¿Vaciar la lista de nombres de la ruleta? Los registros ya guardados NO se borran.")) return;
+      await setDoc(configDocRef, { list: [], updatedAt: serverTimestamp() }, { merge: true });
+    });
+
+    participantsChips.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-remove-index]");
+      if (!btn || !adminUnlocked) return;
+      const idx = Number(btn.dataset.removeIndex);
+      const removed = participantsList[idx];
+      if (!removed) return;
+      if (!confirm(`¿Quitar "${removed}" de la ruleta? Su registro en la tabla NO se borra.`)) return;
+      const nextList = participantsList.filter((_, i) => i !== idx);
+      await setDoc(configDocRef, { list: nextList, updatedAt: serverTimestamp() }, { merge: true });
     });
 
     function renderAdminTable() {
@@ -688,11 +736,16 @@
       const pending = drawsDocs.filter((d) => d.status !== "approved").length;
       approvedCount.textContent = approved;
       pendingCount.textContent = pending;
-      baseCount.textContent = baseList.length;
+      baseCount.textContent = participantsList.length;
 
-      baseListPreview.textContent = baseList.length
-        ? `Lista base (${baseList.length}): ${baseList.join(", ")}`
-        : "Lista base: sin nombres cargados aún.";
+      participantsChips.innerHTML = participantsList.length
+        ? participantsList.map((name, i) => `
+            <span class="chip">
+              ${name}
+              <button type="button" data-remove-index="${i}" title="Quitar de la ruleta">×</button>
+            </span>
+          `).join("")
+        : '<span style="color:var(--muted);font-size:0.84rem;">Lista vacía.</span>';
 
       adminTableBody.innerHTML = drawsDocs.map((d, i) => {
         const isApproved = d.status === "approved";
@@ -732,7 +785,7 @@
     });
 
     document.getElementById("resetAllBtn").addEventListener("click", async () => {
-      if (!confirm("¿Borrar todos los registros del sorteo?")) return;
+      if (!confirm("¿Borrar todos los registros del sorteo? (La lista de ruleta se mantiene)")) return;
       const snap = await getDocs(drawsCol);
       await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
       resultBox.style.display = "none";
@@ -740,7 +793,7 @@
     });
 
     onSnapshot(configDocRef, (snap) => {
-      baseList = snap.exists() && Array.isArray(snap.data().list) ? snap.data().list : [];
+      participantsList = snap.exists() && Array.isArray(snap.data().list) ? snap.data().list : [];
       if (!isSpinning) refreshUI();
     });
 
